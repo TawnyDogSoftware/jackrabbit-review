@@ -19,6 +19,10 @@ jq -e '.summary and (.comments | type == "array")' "$run/pr-comments.json" >/dev
   || { echo "$run/pr-comments.json needs \"summary\" and a \"comments\" array" >&2; exit 2; }
 repo=$(jq -r .repo "$run/pr.json"); n=$(jq -r .number "$run/pr.json"); head=$(jq -r .head "$run/pr.json")
 
+if [ -f "$run/pr-target.json" ]; then
+  export GH_HOST=github.com
+  cmp -s "$run/pr.json" "$run/pr-target.json" || { echo "PR differs from the reviewed target" >&2; exit 3; }
+fi
 now=$(gh api "repos/$repo/pulls/$n" --jq .head.sha)
 [ "$now" = "$head" ] || { echo "the pull request's head moved from $head to $now since the review; not posting" >&2; exit 3; }
 
@@ -51,6 +55,10 @@ echo "inline comments: $inline; in the summary because their lines are not in th
 if [ "$dry" = --dry-run ]; then
   printf '%s\n' "$payload" > "$run/pr-review-payload.json"
   echo "dry run: payload written to $run/pr-review-payload.json"; exit 0
+fi
+# Recheck the base and open state as well after paging through the diff.
+if [ -f "$run/pr-target.json" ]; then
+  "$(dirname "$0")/pr-check.sh" "$run"
 fi
 url=$(gh api -X POST "repos/$repo/pulls/$n/reviews" --input - --jq .html_url <<<"$payload")
 printf '%s\n' "$url" > "$run/pr-review.txt"

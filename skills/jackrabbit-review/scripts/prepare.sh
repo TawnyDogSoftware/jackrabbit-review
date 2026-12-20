@@ -1,6 +1,6 @@
 #!/bin/bash
 # Prepare a jackrabbit-review run for the repository in the current directory.
-# usage: prepare.sh [<base-ref>] [--include-uncommitted] [--model <models>]
+# usage: prepare.sh [<base-ref> | --pr <number|url|current>] [--include-uncommitted] [--model <models>]
 # Resolves the base commit, creates a run directory inside the git directory, renders the five
 # reviewer prompts and the merge prompt, and prints the paths the orchestrator needs.
 #
@@ -17,8 +17,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 lenses="state data boundary conformance geometry"
 base_ref="" dirty_ok=0 model_spec=""
+pr=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --pr)
+      [ -z "$pr" ] && [ -n "${2:-}" ] || { echo "--pr needs one pull request" >&2; exit 2; }
+      pr=$2; shift ;;
     --include-uncommitted) dirty_ok=1 ;;
     --model=*|--models=*) model_spec+="${model_spec:+,}${1#*=}" ;;
     --model|--models)
@@ -50,7 +54,25 @@ done
 
 repo=$(git rev-parse --show-toplevel)
 cd "$repo"
-head=$(git rev-parse HEAD)
+if [ -n "$pr" ]; then
+  [ -z "$base_ref" ] && [ "$dirty_ok" = 0 ] ||
+    { echo "a PR review uses its own base and committed head only" >&2; exit 2; }
+  target=$("$here/scripts/pr-target.sh" "$pr")
+  head=$(jq -r .head <<<"$target")
+  base_ref=$(jq -r .base_oid <<<"$target")
+  branch=$(jq -r .base <<<"$target")
+  number=$(jq -r .number <<<"$target")
+  remote="https://github.com/$(jq -r .repo <<<"$target").git"
+  # The base repository exposes refs/pull even for a contributor's fork. Keep the
+  # caller's branches, tracking refs and FETCH_HEAD intact. Pin both API commits.
+  git check-ref-format "refs/heads/$branch"
+  git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+    fetch --quiet --no-tags --no-write-fetch-head --no-recurse-submodules "$remote" \
+    "refs/heads/$branch" "refs/pull/$number/head"
+  dirty=""
+else
+  head=$(git rev-parse HEAD)
+fi
 
 if [ -z "$base_ref" ]; then
   base_ref=$(git symbolic-ref -q --short refs/remotes/origin/HEAD || true)
@@ -61,13 +83,16 @@ if [ -z "$base_ref" ]; then
   fi
   [ -n "$base_ref" ] || { echo "cannot find a default branch; pass the base ref" >&2; exit 2; }
 fi
-base=$(git merge-base "$base_ref" HEAD)
+base=$(git merge-base "$base_ref" "$head") ||
+  { echo "cannot find the merge base for $base_ref and $head; check the fetched history" >&2; exit 2; }
 
 # Left out throughout, when untracked: .opencode/goals/ (session state an opencode plugin writes
 # into whatever directory it runs from) and jackrabbit-review-config.yaml (this skill's own settings).
 # Neither is part of the change.
 harness='^(\.opencode/goals/|jackrabbit-review-config\.yaml$)'
-dirty=$(git status --porcelain --untracked-files=all | grep -Ev "^\?\? ${harness#^}" || true)
+if [ -z "$pr" ]; then
+  dirty=$(git status --porcelain --untracked-files=all | grep -Ev "^\?\? ${harness#^}" || true)
+fi
 untracked_note=""
 if [ -n "$dirty" ] && [ "$dirty_ok" = 0 ]; then
   echo "the working tree has uncommitted changes. Commit or stash them, or ask for them to be reviewed too (include_uncommitted in the settings, or say so when starting the review)." >&2
@@ -88,9 +113,19 @@ fi
 
 runs="$(git rev-parse --absolute-git-dir)/jackrabbit-review"
 mkdir -p "$runs"
-run="$runs/$(git rev-parse --short HEAD)-$(date +%Y%m%d-%H%M%S)"
+run="$runs/$(git rev-parse --short "$head")-$(date +%Y%m%d-%H%M%S)"
 n=2; stem=$run
 until mkdir "$run" 2>/dev/null; do run="$stem-$n"; n=$((n + 1)); [ "$n" -lt 50 ] || { echo "cannot create a run directory under $runs" >&2; exit 2; }; done
+
+if [ -n "$pr" ]; then
+  repo="$run/checkout"
+  printf '%s\n' "$target" > "$run/pr-target.json"
+  git -c core.hooksPath=/dev/null -c submodule.recurse=false worktree add --quiet --detach "$repo" "$head"
+  trap 'git worktree remove "$repo" || true' EXIT
+  echo "pr: $(jq -r .url <<<"$target")"
+  echo "pr_base: $branch"
+  echo "checkout: $repo"
+fi
 
 render() { # render <template> <output> <report-path>
   local text
@@ -100,6 +135,10 @@ render() { # render <template> <output> <report-path>
   text=${text//'{{BASE}}'/$base}
   text=${text//'{{UNTRACKED_NOTE}}'/$untracked_note}
   text=${text//'{{OUT}}'/$3}
+  if [ -n "$pr" ]; then
+    safety=$(cat "$here/prompts/pr-safety.md")
+    text="$safety"$'\n\n'"$text"
+  fi
   printf '%s\n' "$text" > "$2"
 }
 
@@ -125,3 +164,4 @@ echo "size: $($diff_cmd --shortstat)"
 echo "models named: ${named:-none (every stage runs on the default)}"
 for lens in $lenses; do echo "reviewer $lens: prompt $run/prompt-$lens.md -> report $run/report-$lens.md | model ${model[$lens]}"; done
 echo "merge: prompt $run/prompt-merge.md -> $run/merged.md | model ${model[merge]}"
+trap - EXIT

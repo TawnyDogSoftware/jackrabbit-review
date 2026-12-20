@@ -18,6 +18,10 @@ n=1; first=1
 while [ "$first" -le "$total" ]; do
   last=$(( first + per - 1 )); [ "$last" -gt "$total" ] && last=$total
   text=$(cat "$here/prompts/verify.md")
+  if [ -f "$run/pr-target.json" ]; then
+    safety=$(cat "$here/prompts/pr-safety.md")
+    text="$safety"$'\n\n'"$text"
+  fi
   text=${text//'{{REPO_PATH}}'/$repo}
   text=${text//'{{DIFF_CMD}}'/$diff_cmd}
   text=${text//'{{BASE}}'/$base}

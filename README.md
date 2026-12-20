@@ -1,7 +1,7 @@
 # jackrabbit-review
 
-An agent skill for a deep review of the change on your current branch, meant to leave nothing
-for a later review round to find.
+An agent skill for a deep review of your current branch or a GitHub pull request, meant
+to leave nothing for a later review round to find.
 
 Five reviewers work independently, each looking for one kind of defect:
 
@@ -23,27 +23,62 @@ the code alone.
 
 ## Use
 
-From the repository, on the branch to review:
+Ask your agent for a **Jackrabbit review** in natural language. You can name a pull
+request or review the current branch as part of a longer task.
+
+> Run a Jackrabbit review on this branch.
+
+> Run a Jackrabbit review on PR #42.
+
+> Once the tests pass, do a Jackrabbit review against develop, one agent at a time.
+
+With automatic skill selection, you don't need a slash command. The model reads your
+message and the skill description to decide whether to load Jackrabbit. Ask for it by
+name. "Review this carefully" gets an ordinary review. "How do I use Jackrabbit review?"
+gets help without starting a review.
+
+If the model misses your request or you prefer to select the skill directly, use the
+slash command where supported.
 
     /jackrabbit-review
     /jackrabbit-review against develop
     /jackrabbit-review help
 
-Or ask by name: "perform a jackrabbit review against develop". The skill starts only when it is
-named; a request for a careful review that does not say "jackrabbit" gets an ordinary review.
+## Review a pull request
 
-There are no flags. Say what you want:
+From a Git repository, ask for an open GitHub PR by number or paste its URL. You can
+also say "Run a Jackrabbit review on this PR" for the current branch's pull request.
 
-- **Base:** "against develop", "compare with main". Default: the remote's default branch.
+> Do a Jackrabbit review of `https://github.com/owner/repo/pull/42` and post the findings there.
+
+    /jackrabbit-review PR 42
+
+Jackrabbit fetches the PR and reviews the changes from the merge base to its head in a
+temporary checkout. You can stay on your branch with local edits. A PR review excludes
+those edits and uses the PR's base even if your settings specify another branch.
+
+Findings stay in your session by default. To publish them, ask for comments or enable
+`make_pr_comments`. Jackrabbit checks the same PR again before posting. If it has closed
+or its head or base has changed, the findings stay local.
+
+PR reviews need [GitHub CLI](https://cli.github.com) (`gh`, signed in) and `jq`.
+Reviewers inspect the PR without running its code or tests.
+
+## Options
+
+Use the same wording in a message or after the slash command. There are no flags.
+
+- **Base:** "against develop", "compare with main". Local reviews use the remote's
+  default branch unless you specify a base or request PR comments.
 - **One agent at a time:** "run the agents in serial". Slower, easier on rate limits.
-- **Uncommitted changes:** "also review my uncommitted code". Otherwise uncommitted changes stop
-  the run.
+- **Uncommitted changes:** "also review my uncommitted code". Local branch reviews stop
+  if there are uncommitted changes unless you include them.
 - **Comments on the pull request:** "make inline comments on the PR for findings", "comment on
   the PR with whatever jackrabbit finds". It posts one GitHub review (a comment, never an
   approval or a request for changes) with an inline comment on each confirmed finding: what
   goes wrong, and a suggested fix in words. Findings whose lines are not in the pull request's
-  diff, and the ones it could not confirm, go in the review's summary. The branch must be pushed
-  and have an open pull request.
+  diff, and the ones it could not confirm, go in the review's summary. For a local review, the
+  branch must be pushed and have an open pull request.
 - **Models:** "use fable", "fable for the reviewers and opus on high to verify", "run the data
   reviewer on gpt-6 sol". The agent works out what that means where it runs, tells you in one
   line before it starts, and stops instead of substituting if a model is not available.
@@ -102,7 +137,7 @@ pull request on a change that matters, not on every commit.
 It works with Claude Code and opencode, and with other agents that load skills and can start
 subagents.
 
-Requirements: `git` and `bash`. To post comments on pull requests, also the
+Requirements: `git` and `bash`. To review or comment on pull requests, also the
 [GitHub CLI](https://cli.github.com) (`gh`, signed in with `gh auth login`) and `jq`.
 
 ### How do I set it up for opencode?
