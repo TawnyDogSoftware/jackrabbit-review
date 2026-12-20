@@ -1,6 +1,6 @@
 # Jackrabbit review
 
-A deep review of the change on the current branch, meant to leave nothing for a later review
+A deep review of the change on the current branch or a GitHub PR, meant to leave nothing for a later review
 round to find. Five reviewers each look for a different kind of defect (state and async, data
 integrity, boundary, conformance, geometry and gestures). Their reports are merged without
 dropping anything, every finding is checked against the code, and you get one ranked list.
@@ -10,26 +10,57 @@ ask it to.
 
 ## Run it
 
-From the repository, on the branch to review:
+Ask your agent for a **Jackrabbit review** in natural language. You can name a pull
+request or review the current branch as part of a longer task.
+
+> Run a Jackrabbit review on this branch.
+
+> Run a Jackrabbit review on PR #42.
+
+> Once the tests pass, do a Jackrabbit review against develop, one agent at a time.
+
+With automatic skill selection, you don't need a slash command. The model reads your
+message and the skill description to decide whether to load Jackrabbit. Ask for it by
+name. "Review this carefully" gets an ordinary review. "How do I use Jackrabbit review?"
+gets help without starting a review.
+
+If the model misses your request or you prefer to select the skill directly, use the
+slash command where supported.
 
     /jackrabbit-review
     /jackrabbit-review against develop
-    /jackrabbit-review help            show this
+    /jackrabbit-review help
 
-Or ask by name: "perform a jackrabbit review", "do a jackrabbit review against develop". It
-only starts when you name it; a request for a careful review that does not say "jackrabbit"
-gets an ordinary review.
+## Review a pull request
+
+From a Git repository, ask for an open GitHub PR by number or paste its URL. You can
+also say "Run a Jackrabbit review on this PR" for the current branch's pull request.
+
+> Do a Jackrabbit review of `https://github.com/owner/repo/pull/42` and post the findings there.
+
+    /jackrabbit-review PR 42
+
+Jackrabbit fetches the PR and reviews the changes from the merge base to its head in a
+temporary checkout. You can stay on your branch with local edits. A PR review excludes
+those edits and uses the PR's base even if your settings specify another branch.
+
+Findings stay in your session by default. To publish them, ask for comments or enable
+`make_pr_comments`. Jackrabbit checks the same PR again before posting. If it has closed
+or its head or base has changed, the findings stay local.
+
+PR reviews need [GitHub CLI](https://cli.github.com) (`gh`, signed in) and `jq`.
+Reviewers inspect the PR without running its code or tests.
 
 ## Options
 
-There are no flags. Say what you want, in the same message:
+Use the same wording in a message or after the slash command. There are no flags.
 
 | You say | What it does |
 |---|---|
-| "against develop", "compare with main" | Measures the change against that branch or commit. Default: the remote's default branch. Everything from the merge base to `HEAD` is reviewed. |
+| "against develop", "compare with main" | Measures the change against that branch or commit. Local reviews use the remote's default branch unless you specify a base or request PR comments. Everything from the merge base to `HEAD` is reviewed. |
 | "run the agents in serial", "one at a time" | One agent at a time. Slower, but easier on rate limits and usage. |
-| "also review my uncommitted code" | Includes staged, unstaged and new files. Without it, uncommitted changes stop the run. |
-| "make inline comments on the PR for findings", "comment on the PR with whatever jackrabbit finds" | Posts the findings to the branch's pull request: one review, with an inline comment and a suggested fix on each confirmed finding. Needs `gh` (signed in) and `jq`, and the branch pushed. Without it, findings are only reported here. |
+| "also review my uncommitted code" | Includes staged, unstaged and new files. Only for local branch reviews, which otherwise stop if there are uncommitted changes. |
+| "make inline comments on the PR for findings", "comment on the PR with whatever jackrabbit finds" | Posts the findings to the selected PR or the branch's pull request: one review, with an inline comment and a suggested fix on each confirmed finding. Needs `gh` (signed in) and `jq`, and a pushed branch for local reviews. Without it, findings are only reported here. |
 | "use fable", "fable for the reviewers and opus on high to verify" | Chooses the models. See below. |
 
 Every finding is always checked against the code; that cannot be turned off.

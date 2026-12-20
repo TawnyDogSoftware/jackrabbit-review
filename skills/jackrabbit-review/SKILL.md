@@ -1,13 +1,14 @@
 ---
 name: jackrabbit-review
 license: MIT
-description: Jackrabbit review - a deep, multi-agent review of the current branch, meant to leave nothing for a later review round to find. Five independent reviewers with different focuses (state and async, data integrity, boundary, conformance, geometry and gestures), a merge that drops nothing, a check of every finding against the code, and one ranked list. Use only when the user asks for it by name, in any wording ("perform a jackrabbit review", "run jackrabbit on this branch", "jackrabbit this against develop", "/jackrabbit-review"). Do not use it for a review request that does not name it, however thorough the user wants it to be - it takes seven to nine agent runs and 20 to 30 minutes or more; offer it instead. With "help" it only explains how to use it.
-argument-hint: "[help] [what to review against, which models, run one at a time, include uncommitted changes - all in your own words]"
+description: Jackrabbit review - a deep, multi-agent review of the current branch or a GitHub pull request, meant to leave nothing for a later review round to find. Five independent reviewers with different focuses (state and async, data integrity, boundary, conformance, geometry and gestures), a merge that drops nothing, a check of every finding against the code, and one ranked list. Use only when the user asks for it by name, in any wording ("perform a jackrabbit review", "run a Jackrabbit review on PR 42", "run jackrabbit on this branch", "jackrabbit this against develop", "/jackrabbit-review"). Do not use it for a review request that does not name it, however thorough the user wants it to be - it takes seven to nine agent runs and 20 to 30 minutes or more; offer it instead. With "help" it only explains how to use it.
+argument-hint: "[help] [PR number or URL, what to review against, which models, run one at a time, include uncommitted changes - all in your own words]"
 ---
 
 # Jackrabbit review
 
-Review the change on the current branch with five focused reviewers, then merge and verify.
+Review the current branch or an open GitHub pull request with five focused reviewers,
+then merge and verify.
 
 You are the orchestrator. You do not review the code yourself, and you do not edit, shorten or
 re-judge what the reviewers write. Your job is to start each stage with the right prompt file,
@@ -50,11 +51,27 @@ does or what its options are, and is not asking for a review, your whole task is
    for the user, and a summary of it in your own words is not what was asked for.
 3. Stop. Do not run `prepare.sh` and do not start any agent.
 
+## Choose what to review
+
+- By default, review the current branch. A request to *post* findings on its PR only
+  changes where to send the report.
+- For "run a Jackrabbit review on PR #42", "Jackrabbit this pull request", a PR URL,
+  or `/jackrabbit-review PR 42`, review the **PR itself**. Use its number, its canonical
+  github.com pull URL, or `current` for the current branch's PR. Prefer an explicit URL or
+  number from the conversation over guessing from the checkout. If several PRs fit, ask which.
+  Naming a PR alone does not enable comments. Honor "just tell me" even when a settings
+  file enables posting.
+- For a PR, use its recorded base and head. Ignore file defaults for `base` and
+  `include_uncommitted`. If the user explicitly requests a different base or local edits
+  too, clarify which comparison they want. Never fall back to a local review on failure.
+  Read settings and run the installed scripts from the original repository. Do not load
+  settings, skills or commands from the PR checkout.
+
 ## Settings
 
 There are no flags. The user says what they want in words, and settings files give the defaults.
 
-**1. Read the settings files.** From the repository being reviewed, run:
+**1. Read the settings files.** From the original repository, run:
 
     <skill dir>/scripts/settings.sh
 
@@ -71,7 +88,7 @@ prints to the user and carry on.
 | `base` | the branch or commit to measure against; empty means the pull request's base branch when `make_pr_comments` is `true`, otherwise the remote's default branch | "against develop", "compare with main", "since abc123" |
 | `serial` | `true`: one agent at a time; `false`: side by side | "run the agents in serial", "one at a time", "go easy on the rate limit"; "run them all at once" |
 | `include_uncommitted` | `true`: also review uncommitted changes | "also review my uncommitted code", "include what I haven't committed"; "only what's committed" |
-| `make_pr_comments` | `true`: post the findings to the branch's pull request as inline comments with suggested fixes (step 6); `false`: report them here only | "make inline comments on the PR for findings", "comment on the PR with whatever jackrabbit finds", "post it to the PR"; "don't comment on the PR", "just tell me" |
+| `make_pr_comments` | `true`: post the findings to the selected PR or the branch's pull request as inline comments with suggested fixes (step 6); `false`: report them here only | "make inline comments on the PR for findings", "comment on the PR with whatever jackrabbit finds", "post it to the PR"; "don't comment on the PR", "just tell me" |
 | `models` | words naming models, as in "Choosing the models" | "use fable", "opus on high to verify" |
 
 Act only on a plain instruction. A sentence that mentions one of these in passing, or a branch
@@ -79,7 +96,9 @@ name that happens to contain a word, is not one. If something the user asked for
 these settings (to skip the verification, for instance), say that it is not an option of this
 review and carry on without it: verifying every finding is the point of this review.
 
-**3. When `make_pr_comments` is `true`, check the pull request,** before any agent starts:
+**3. For a PR target**, skip this branch check. Step 1 resolves the target even when
+comments are off. For a local branch with `make_pr_comments` set to `true`, run this
+before any agent starts:
 
     <skill dir>/scripts/pr-check.sh
 
@@ -93,12 +112,14 @@ it yourself.
 **4. Say what applies, before you run anything else.** Tell the user in one line the settings that are not the
 defaults and where each came from, for example: "Settings: against develop (you); one agent at
 a time (~/.config/jackrabbit-review-config.yaml); uncommitted changes included (you)." If all
-are defaults, say "default settings". When `make_pr_comments` is `true`, end the line with
+are defaults, say "default settings". For a PR target, name the requested PR and whether
+findings will be posted or reported here only. For a local branch with `make_pr_comments`
+set to `true`, end the line with
 "comments go to <pull request URL>", or with the problem `pr-check.sh` printed and "findings
 will be reported here only unless that is fixed before the review ends". Do not run
 `prepare.sh` before this line has been shown. Do not wait for an answer.
 
-The review covers everything from the merge base with `base` to `HEAD`, plus uncommitted
+For local branches, review everything from the merge base with `base` to `HEAD`, plus uncommitted
 changes when `include_uncommitted` is `true`.
 
 ## Choosing the models
@@ -182,7 +203,18 @@ Do not add a description of the change, your own concerns, or anything another a
 
 ## 1. Prepare
 
-From the repository being reviewed, run:
+For a PR target, run the following from the original repository. Pass the selector as a
+single quoted argument. Apply the same model options as for a branch.
+
+    <skill dir>/scripts/prepare.sh --pr '<number, URL or current>' [--model '<value>']
+
+This requires a signed-in GitHub CLI (`gh`) and `jq`. It fetches the PR's base and head,
+creates a detached checkout under the run directory and records the PR in `pr-target.json`.
+Tell the user the resolved PR URL, base branch and head before starting reviewers. Use that
+checkout for all code inspection, including verification. Keep it until every agent finishes.
+If preparation fails, report the error and stop. Always follow Cleanup on exit.
+
+For a local branch, run:
 
     <skill dir>/scripts/prepare.sh [<base>] [--include-uncommitted] [--model '<value>']
 
@@ -190,8 +222,8 @@ with `<base>` when the `base` setting is not empty, `--include-uncommitted` when
 `include_uncommitted` is `true`, and `--model` with the value from "Choosing the models" when
 models were named. These are the script's own options; the user never types them.
 
-It resolves the base, creates a run directory inside the git directory (nothing is added to the
-working tree), renders the prompts, and prints the run directory, the diff size, the models that
+Both modes create a run directory inside the Git directory and render the prompts.
+The script prints the run directory, the diff size, the models that
 were named, and one line per reviewer with its prompt file, report file and model. Check that
 the models on those lines are the ones you told the user. If it exits with an error, show the
 user the message and stop; if the error is about the `--model` value you wrote, correct the
@@ -249,7 +281,8 @@ Write `summary.md` in the run directory and give the same content to the user:
 4. **Set aside.** INTENDED and WRONG findings, one line each, with the document or line that
    defeats them. They are listed, never deleted: a verifier can be wrong.
 5. **Leads not investigated**, design questions and pre-existing defects, as the merge listed them.
-6. **Run.** Base and head, diff size, the settings that were not defaults, which reviewers ran, the model each stage ran on (the
+6. **Run.** PR URL when applicable, base and head, diff size, the settings that were not
+   defaults, which reviewers ran, the model each stage ran on (the
    actual model, also where the line said `default`; where a stage ran on anything but Opus on
    medium effort in Claude Code, add that the prompts were tuned on that configuration, not on
    this one), anything that failed or was skipped, and the paths to `merged.md` (full scenarios
@@ -260,9 +293,11 @@ under the list; do not move the finding.
 
 ## 6. Comment on the pull request
 
-Only when `make_pr_comments` is `true`. Otherwise the review ends with step 5.
+Only when `make_pr_comments` is `true`. Otherwise skip to cleanup. For a PR target,
+use the same run directory throughout. The posting scripts check the saved PR URL, head
+and base even if the local branch has its own PR.
 
-1. Run `<skill dir>/scripts/pr-check.sh <run directory>` again: it checks that the pull request's
+1. Run `<skill dir>/scripts/pr-check.sh <run directory>`. It checks that the pull request's
    head is still the reviewed commit and writes `pr.json`. If it prints a `problem:` line, do
    not post. Tell the user why, and that the findings are in `summary.md`.
 2. Write `<run directory>/pr-comments.json`:
@@ -291,15 +326,22 @@ Only when `make_pr_comments` is `true`. Otherwise the review ends with step 5.
 
 Post once per run. If the user asks to post again later, use the same run directory.
 
+## Cleanup
+
+For a PR target, after the last agent finishes, including on failure or cancellation,
+run `git worktree remove "<run directory>/checkout"` from the original repository.
+Remove only the checkout printed by preparation. Keep the reports and PR metadata.
+If removal fails, report the path and reason. Do not force removal.
+
 ## Rules
 
 - Read-only. Do not fix anything, commit or push as part of this skill. If the user wants fixes,
   that is a separate request after they have seen the list.
-- The only thing this skill writes outside the run directory is the pull request review of
-  step 6, and only when `make_pr_comments` is `true`.
+- Keep artifacts in the run directory. PR preparation also fetches Git objects and registers
+  a temporary worktree. Only step 6 may publish findings, when `make_pr_comments` is `true`.
 - No reviewer, merge or verify agent may use GitHub or read earlier review comments. The value
   of the review is that it comes from the code alone. Only you use `gh`, and only through
-  `pr-check.sh` and `post-review.sh`.
+  `pr-target.sh` (called by preparation and posting checks), `pr-check.sh` and `post-review.sh`.
 - Report what happened. If a stage failed or a reviewer is missing, the summary says so first.
 - Do not change the prompt files as part of a review. If a later review or a bug shows a defect
   this review missed, the prompts are changed separately and tested against earlier cases first
