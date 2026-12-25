@@ -1,0 +1,90 @@
+name: Propose Jackrabbit update in TawnyDogStack
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'skills/jackrabbit-review/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-tawnydogstack
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'TawnyDogSoftware/jackrabbit-review' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Select main at execution time so a delayed run cannot re-publish an old version.
+      - name: Check out public release
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          path: published
+          persist-credentials: false
+
+      - name: Check out stack
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: TawnyDogSoftware/TawnyDogStack
+          ref: main
+          path: stack
+          persist-credentials: false
+
+      - name: Mirror the published skill and license
+        id: mirror
+        shell: bash
+        run: |
+          set -euo pipefail
+          skill=skills/jackrabbit-review
+          test -s "published/$skill/SKILL.md"
+          test -s published/LICENSE
+          test ! -L published/LICENSE
+          test ! -L published/skills
+          test ! -L stack/skills
+          test ! -L "stack/$skill"
+          if find "published/$skill" ! -type f ! -type d -print -quit | grep -q .; then
+            echo "::error::Unexpected file type in published skill"
+            exit 1
+          fi
+          mkdir -p "stack/$skill"
+          rsync -rpt --delete "published/$skill/" "stack/$skill/"
+          cp published/LICENSE "stack/$skill/LICENSE"
+          echo "revision=$(git -C published rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate only for TawnyDogStack
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: ${{ vars.STACK_SYNC_CLIENT_ID }}
+          owner: TawnyDogSoftware
+          repositories: TawnyDogStack
+          permission-contents: write
+          permission-pull-requests: write
+
+      # A fixed branch updates the existing PR and lets a reverted release retire stale changes.
+      - name: Propose the update
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
+        with:
+          token: ${{ steps.app.outputs.token }}
+          path: stack
+          base: main
+          branch: sync/jackrabbit-review
+          add-paths: skills/jackrabbit-review
+          commit-message: "chore: sync published Jackrabbit review"
+          title: "Sync published Jackrabbit review"
+          body: |
+            This updates the Jackrabbit skill and its MIT license from the
+            [published revision](https://github.com/TawnyDogSoftware/jackrabbit-review/commit/${{ steps.mirror.outputs.revision }}).
+
+            Review the changes and validation results before merging. New publications
+            update this branch, so make upstream changes in Jackrabbit.
